@@ -2,6 +2,7 @@ package com.huddle.service;
 
 import com.huddle.entity.Room;
 import com.huddle.enums.UserType;
+import com.huddle.repository.QueueEntryRepository;
 import com.huddle.repository.RoomMemberRepository;
 import com.huddle.repository.RoomRepository;
 import com.huddle.repository.UserRepository;
@@ -26,11 +27,14 @@ public class GuestCleanupService {
     private final UserRepository users;
     private final RoomRepository rooms;
     private final RoomMemberRepository members;
+    private final QueueEntryRepository entries;
 
-    public GuestCleanupService(UserRepository users, RoomRepository rooms, RoomMemberRepository members) {
+    public GuestCleanupService(UserRepository users, RoomRepository rooms, RoomMemberRepository members,
+                               QueueEntryRepository entries) {
         this.users = users;
         this.rooms = rooms;
         this.members = members;
+        this.entries = entries;
     }
 
     @Scheduled(initialDelayString = "${huddle.guest-cleanup.initial-delay}",
@@ -47,6 +51,7 @@ public class GuestCleanupService {
         List<Room> hosted = rooms.findActiveByHostsForUpdate(expired);
         hosted.forEach(room -> room.close(now));
         hosted.forEach(room -> members.markAllLeft(room.getId(), now));
+        hosted.forEach(room -> entries.removeAllQueued(room.getId()));
 
         members.anonymise(expired, now);
         int removed = users.deleteByIds(expired);

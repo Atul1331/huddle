@@ -1,15 +1,10 @@
 package com.huddle.service;
 
-import com.huddle.entity.AuthSession;
-import com.huddle.entity.Room;
-import com.huddle.entity.RoomMember;
-import com.huddle.entity.User;
+import com.huddle.entity.*;
+import com.huddle.enums.QueueStatus;
 import com.huddle.enums.RoomStatus;
 import com.huddle.enums.UserType;
-import com.huddle.repository.AuthSessionRepository;
-import com.huddle.repository.RoomMemberRepository;
-import com.huddle.repository.RoomRepository;
-import com.huddle.repository.UserRepository;
+import com.huddle.repository.*;
 import com.huddle.security.SessionTokens;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -42,6 +37,25 @@ class GuestCleanupServiceTest {
 
     @Autowired
     private RoomMemberRepository members;
+
+    @Autowired
+    private QueueEntryRepository entries;
+
+    @Autowired
+    private SongRepository songs;
+
+    @Test
+    void closingAnExpiredHostsRoomRemovesWaitingSongs() {
+        UUID host = saveUser(UserType.GUEST, Duration.ofHours(-2));
+        UUID room = saveRoom("TESTGC", host);
+        Song song = songs.save(new Song("Test", "Tester", null, 100,
+                "songs/" + UUID.randomUUID() + ".mp3", null, true));
+        entries.save(new QueueEntry(room, song, host, Instant.now()));
+
+        cleanup.removeExpiredGuests();
+
+        assertEquals(0, entries.countByRoomIdAndStatus(room, QueueStatus.QUEUED));
+    }
 
     @Test
     void closesTheRoomOfAnExpiredHost() {

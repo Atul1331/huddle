@@ -33,4 +33,8 @@ public interface RoomMemberRepository extends JpaRepository<RoomMember, UUID> {
             where m.user.id in :userIds
             """)
     void anonymise(@Param("userIds") Collection<UUID> userIds, @Param("now") Instant now);
+
+    /** Includes people who have left, to name who added a song. */
+    @EntityGraph(attributePaths = "user")
+    List<RoomMember> findByRoomIdAndUserIdIn(UUID roomId, Collection<UUID> userIds);
 }

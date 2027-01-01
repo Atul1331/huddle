@@ -7,6 +7,7 @@ import com.huddle.dto.UserResponse;
 import com.huddle.entity.Room;
 import com.huddle.entity.RoomMember;
 import com.huddle.exception.ApiException;
+import com.huddle.repository.QueueEntryRepository;
 import com.huddle.repository.RoomMemberRepository;
 import com.huddle.repository.RoomRepository;
 import com.huddle.repository.UserRepository;
@@ -28,13 +29,20 @@ public class RoomService {
     private final RoomRepository rooms;
     private final RoomMemberRepository members;
     private final UserRepository users;
+    private final RoomAccess access;
+    private final QueueEntryRepository entries;
+    private final QueueService queueService;
     private final int maxQueueCapacity;
 
     public RoomService(RoomRepository rooms, RoomMemberRepository members, UserRepository users,
+                       RoomAccess access, QueueEntryRepository entries, QueueService queueService,
                        @Value("${huddle.room.max-queue-capacity}") int maxQueueCapacity) {
         this.rooms = rooms;
         this.members = members;
         this.users = users;
+        this.access = access;
+        this.entries = entries;
+        this.queueService = queueService;
         this.maxQueueCapacity = maxQueueCapacity;
     }
 
@@ -50,15 +58,16 @@ public class RoomService {
         RoomMember host = members.save(
                 new RoomMember(room.getId(), users.getReferenceById(creator.id()), displayName, now));
 
-        return RoomResponse.from(room, List.of(host));
+        // A new room has an empty queue
+        return RoomResponse.from(room, List.of(host), List.of());
     }
 
     /** The room row is locked, so joins and room changes happen one at a time. */
     @Transactional
     public RoomResponse join(UserResponse user, String roomCode, JoinRoomRequest request) {
         Room room = rooms.findByRoomCodeForUpdate(normalise(roomCode))
-                .orElseThrow(RoomService::roomNotFound);
-        requireOpen(room);
+                .orElseThrow(RoomAccess::roomNotFound);
+        RoomAccess.requireOpen(room);
 
         String displayName = Objects.requireNonNullElse(request.displayName(), user.displayName());
         RoomMember member = members.findByRoomIdAndUserId(room.getId(), user.id()).orElse(null);
@@ -66,7 +75,7 @@ public class RoomService {
         if (member == null) {
             members.save(new RoomMember(room.getId(), users.getReferenceById(user.id()), displayName, now()));
         } else if (member.isRemoved()) {
-            throw removedFromRoom();
+            throw RoomAccess.removedFromRoom();
         } else if (!member.isActive()) {
             member.rejoin(displayName, now());
         }
@@ -78,16 +87,16 @@ public class RoomService {
     @Transactional(readOnly = true)
     public RoomResponse get(UUID userId, String roomCode) {
         Room room = rooms.findByRoomCode(normalise(roomCode))
-                .orElseThrow(RoomService::roomNotFound);
-        requireOpen(room);
-        requireActiveMember(room, userId);
+                .orElseThrow(RoomAccess::roomNotFound);
+        RoomAccess.requireOpen(room);
+        access.requireActiveMember(room, userId);
         return toResponse(room);
     }
 
     @Transactional
     public void leave(UUID userId, UUID roomId) {
-        Room room = lockOpenRoom(roomId);
-        RoomMember member = requireActiveMember(room, userId);
+        Room room = access.lockOpenRoom(roomId);
+        RoomMember member = access.requireActiveMember(room, userId);
         if (room.isHost(userId)) {
             throw new ApiException(HttpStatus.CONFLICT, "HOST_CANNOT_LEAVE",
                     "Transfer host ownership or close the room before leaving.");
@@ -97,7 +106,7 @@ public class RoomService {
 
     @Transactional
     public void removeMember(UUID hostId, UUID roomId, UUID targetId) {
-        Room room = lockRoomAsHost(roomId, hostId);
+        Room room = access.lockRoomAsHost(roomId, hostId);
         if (room.isHost(targetId)) {
             throw new ApiException(HttpStatus.CONFLICT, "CANNOT_REMOVE_HOST", "The host cannot be removed.");
         }
@@ -106,7 +115,7 @@ public class RoomService {
 
     @Transactional
     public RoomResponse transferHost(UUID hostId, UUID roomId, UUID targetId) {
-        Room room = lockRoomAsHost(roomId, hostId);
+        Room room = access.lockRoomAsHost(roomId, hostId);
         activeMember(room, targetId);
         room.transferHostTo(targetId);
         return toResponse(room);
@@ -114,38 +123,13 @@ public class RoomService {
 
     @Transactional
     public void close(UUID hostId, UUID roomId) {
-        Room room = lockRoomAsHost(roomId, hostId);
+        Room room = access.lockRoomAsHost(roomId, hostId);
         Instant now = now();
         members.findByRoomIdAndLeftAtIsNullOrderByJoinedAtAsc(roomId)
                 .forEach(member -> member.leave(now));
         room.close(now);
-    }
-
-    private Room lockOpenRoom(UUID roomId) {
-        Room room = rooms.findByIdForUpdate(roomId).orElseThrow(RoomService::roomNotFound);
-        requireOpen(room);
-        return room;
-    }
-
-    private Room lockRoomAsHost(UUID roomId, UUID userId) {
-        Room room = lockOpenRoom(roomId);
-        if (!room.isHost(userId)) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "NOT_ROOM_HOST", "Only the host can do this.");
-        }
-        return room;
-    }
-
-    /** For the caller: explains why they have no access. */
-    private RoomMember requireActiveMember(Room room, UUID userId) {
-        RoomMember member = members.findByRoomIdAndUserId(room.getId(), userId)
-                .orElseThrow(RoomService::notRoomMember);
-        if (member.isRemoved()) {
-            throw removedFromRoom();
-        }
-        if (!member.isActive()) {
-            throw notRoomMember();
-        }
-        return member;
+        // Last: this bulk update clears the persistence context, after saving the changes above
+        entries.removeAllQueued(roomId);
     }
 
     /** For the person the host is acting on. */
@@ -157,7 +141,8 @@ public class RoomService {
     }
 
     private RoomResponse toResponse(Room room) {
-        return RoomResponse.from(room, members.findByRoomIdAndLeftAtIsNullOrderByJoinedAtAsc(room.getId()));
+        return RoomResponse.from(room, members.findByRoomIdAndLeftAtIsNullOrderByJoinedAtAsc(room.getId()),
+                queueService.waitingQueue(room.getId()));
     }
 
     // The unique constraint still protects against two requests picking the same code
@@ -175,23 +160,5 @@ public class RoomService {
 
     private static String normalise(String roomCode) {
         return roomCode.strip().toUpperCase(Locale.ROOT);
-    }
-
-    private static void requireOpen(Room room) {
-        if (room.isClosed()) {
-            throw new ApiException(HttpStatus.CONFLICT, "ROOM_CLOSED", "This room has closed.");
-        }
-    }
-
-    private static ApiException roomNotFound() {
-        return new ApiException(HttpStatus.NOT_FOUND, "ROOM_NOT_FOUND", "Room not found.");
-    }
-
-    private static ApiException notRoomMember() {
-        return new ApiException(HttpStatus.FORBIDDEN, "NOT_ROOM_MEMBER", "You are not in this room.");
-    }
-
-    private static ApiException removedFromRoom() {
-        return new ApiException(HttpStatus.FORBIDDEN, "REMOVED_FROM_ROOM", "You were removed from this room.");
     }
 }

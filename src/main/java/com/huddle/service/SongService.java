@@ -36,7 +36,7 @@ public class SongService {
                 .toList();
     }
 
-    private SongResponse toResponse(Song song) {
+     SongResponse toResponse(Song song) {
         return new SongResponse(song.getId(), song.getTitle(), song.getArtist(), song.getAlbum(),
                 song.getDurationSeconds(), url(song.getArtworkKey()), url(song.getAudioKey()));
     }
