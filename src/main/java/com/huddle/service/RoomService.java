@@ -33,10 +33,12 @@ public class RoomService {
     private final QueueEntryRepository entries;
     private final QueueService queueService;
     private final int maxQueueCapacity;
+    private final int maxVotesPerUser;
 
     public RoomService(RoomRepository rooms, RoomMemberRepository members, UserRepository users,
                        RoomAccess access, QueueEntryRepository entries, QueueService queueService,
-                       @Value("${huddle.room.max-queue-capacity}") int maxQueueCapacity) {
+                       @Value("${huddle.room.max-queue-capacity}") int maxQueueCapacity,
+                       @Value("${huddle.room.max-votes-per-user}") int maxVotesPerUser) {
         this.rooms = rooms;
         this.members = members;
         this.users = users;
@@ -44,6 +46,7 @@ public class RoomService {
         this.entries = entries;
         this.queueService = queueService;
         this.maxQueueCapacity = maxQueueCapacity;
+        this.maxVotesPerUser = maxVotesPerUser;
     }
 
     /** The room and the host's membership are saved together, or not at all. */
@@ -59,7 +62,7 @@ public class RoomService {
                 new RoomMember(room.getId(), users.getReferenceById(creator.id()), displayName, now));
 
         // A new room has an empty queue
-        return RoomResponse.from(room, List.of(host), List.of());
+        return RoomResponse.from(room, List.of(host), List.of(), maxVotesPerUser);
     }
 
     /** The room row is locked, so joins and room changes happen one at a time. */
@@ -81,7 +84,7 @@ public class RoomService {
         }
         // An active member is left unchanged, so repeating a join is harmless
 
-        return toResponse(room);
+        return toResponse(room, user.id());
     }
 
     @Transactional(readOnly = true)
@@ -90,7 +93,7 @@ public class RoomService {
                 .orElseThrow(RoomAccess::roomNotFound);
         RoomAccess.requireOpen(room);
         access.requireActiveMember(room, userId);
-        return toResponse(room);
+        return toResponse(room, userId);
     }
 
     @Transactional
@@ -118,7 +121,7 @@ public class RoomService {
         Room room = access.lockRoomAsHost(roomId, hostId);
         activeMember(room, targetId);
         room.transferHostTo(targetId);
-        return toResponse(room);
+        return toResponse(room, hostId);
     }
 
     @Transactional
@@ -140,9 +143,9 @@ public class RoomService {
                         "That person is not in this room."));
     }
 
-    private RoomResponse toResponse(Room room) {
+    private RoomResponse toResponse(Room room, UUID userId) {
         return RoomResponse.from(room, members.findByRoomIdAndLeftAtIsNullOrderByJoinedAtAsc(room.getId()),
-                queueService.waitingQueue(room.getId()));
+                queueService.waitingQueue(room.getId(), userId), maxVotesPerUser);
     }
 
     // The unique constraint still protects against two requests picking the same code

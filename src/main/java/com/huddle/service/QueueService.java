@@ -11,9 +11,11 @@ import com.huddle.exception.ApiException;
 import com.huddle.repository.QueueEntryRepository;
 import com.huddle.repository.RoomMemberRepository;
 import com.huddle.repository.SongRepository;
+import com.huddle.repository.VoteRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.huddle.repository.VoteTally;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -31,14 +33,16 @@ public class QueueService {
     private final QueueEntryRepository entries;
     private final SongRepository songs;
     private final RoomMemberRepository members;
+    private final VoteRepository votes;
     private final RoomAccess access;
     private final SongService songService;
 
     public QueueService(QueueEntryRepository entries, SongRepository songs, RoomMemberRepository members,
-                        RoomAccess access, SongService songService) {
+                        VoteRepository votes, RoomAccess access, SongService songService) {
         this.entries = entries;
         this.songs = songs;
         this.members = members;
+        this.votes = votes;
         this.access = access;
         this.songService = songService;
     }
@@ -58,14 +62,14 @@ public class QueueService {
         }
 
         entries.save(new QueueEntry(roomId, song, userId, Instant.now().truncatedTo(ChronoUnit.MICROS)));
-        return waitingQueue(roomId);
+        return waitingQueue(roomId, userId);
     }
 
     @Transactional(readOnly = true)
     public List<QueueItemResponse> get(UUID userId, UUID roomId) {
         Room room = access.openRoom(roomId);
         access.requireActiveMember(room, userId);
-        return waitingQueue(roomId);
+        return waitingQueue(roomId, userId);
     }
 
     /** The host can remove any waiting song; other members only the ones they added. */
@@ -86,9 +90,13 @@ public class QueueService {
     }
 
     /** No permission checks: callers must make their own. */
-    List<QueueItemResponse> waitingQueue(UUID roomId) {
-        // Votes arrive in Phase 6; until then every entry has none
-        Map<UUID, Integer> voteCounts = Map.of();
+    /** No permission checks: callers must make their own. The user only affects votedByMe. */
+    List<QueueItemResponse> waitingQueue(UUID roomId, UUID userId) {
+        Map<UUID, VoteTally> tallies = votes.tallyWaiting(roomId, userId).stream()
+                .collect(Collectors.toMap(VoteTally::queueEntryId, tally -> tally));
+        Map<UUID, Integer> voteCounts = tallies.values().stream()
+                .collect(Collectors.toMap(VoteTally::queueEntryId, tally -> tally.votes().intValue()));
+
         List<QueueEntry> ranked = QueueRanking.rank(
                 entries.findByRoomIdAndStatus(roomId, QueueStatus.QUEUED), voteCounts);
         Map<UUID, String> names = displayNames(roomId, ranked);
@@ -96,10 +104,12 @@ public class QueueService {
         List<QueueItemResponse> queue = new ArrayList<>(ranked.size());
         for (QueueEntry entry : ranked) {
             UUID addedBy = entry.getAddedByUserId();
+            VoteTally tally = tallies.get(entry.getId());
             queue.add(new QueueItemResponse(
                     entry.getId(),
                     queue.size() + 1,
                     voteCounts.getOrDefault(entry.getId(), 0),
+                    tally != null && tally.ownVotes() > 0,
                     entry.getCreatedAt(),
                     new AddedByResponse(addedBy, addedBy == null ? null : names.get(addedBy)),
                     songService.toResponse(entry.getSong())));

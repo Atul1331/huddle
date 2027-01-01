@@ -15,14 +15,15 @@ public record RoomResponse(
         RoomStatus status,
         UUID hostUserId,
         int maxQueueCapacity,
+        int maxVotesPerUser,
         Instant createdAt,
         List<MemberResponse> members,
         List<QueueItemResponse> queue) {
 
     public static RoomResponse from(Room room, List<RoomMember> activeMembers,
-                                    List<QueueItemResponse> queue) {
+                                    List<QueueItemResponse> queue, int maxVotesPerUser) {
         return new RoomResponse(room.getId(), room.getRoomCode(), room.getName(), room.getStatus(),
-                room.getHostUserId(), room.getMaxQueueCapacity(), room.getCreatedAt(),
+                room.getHostUserId(), room.getMaxQueueCapacity(), maxVotesPerUser, room.getCreatedAt(),
                 activeMembers.stream().map(MemberResponse::from).toList(),
                 queue);
     }
