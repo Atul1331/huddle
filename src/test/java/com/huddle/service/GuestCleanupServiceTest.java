@@ -1,9 +1,14 @@
 package com.huddle.service;
 
 import com.huddle.entity.AuthSession;
+import com.huddle.entity.Room;
+import com.huddle.entity.RoomMember;
 import com.huddle.entity.User;
+import com.huddle.enums.RoomStatus;
 import com.huddle.enums.UserType;
 import com.huddle.repository.AuthSessionRepository;
+import com.huddle.repository.RoomMemberRepository;
+import com.huddle.repository.RoomRepository;
 import com.huddle.repository.UserRepository;
 import com.huddle.security.SessionTokens;
 import org.junit.jupiter.api.Test;
@@ -16,8 +21,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -32,6 +36,54 @@ class GuestCleanupServiceTest {
 
     @Autowired
     private AuthSessionRepository sessions;
+
+    @Autowired
+    private RoomRepository rooms;
+
+    @Autowired
+    private RoomMemberRepository members;
+
+    @Test
+    void closesTheRoomOfAnExpiredHost() {
+        UUID host = saveUser(UserType.GUEST, Duration.ofHours(-2));
+        UUID guest = saveUser(UserType.GUEST, Duration.ofHours(2));
+        UUID room = saveRoom("TESTGA", host);
+        UUID hostMember = saveMember(room, host);
+        UUID guestMember = saveMember(room, guest);
+
+        cleanup.removeExpiredGuests();
+
+        assertEquals(RoomStatus.CLOSED, rooms.findById(room).orElseThrow().getStatus());
+        RoomMember removed = members.findById(hostMember).orElseThrow();
+        assertNull(removed.getUser());
+        assertNull(removed.getDisplayName());
+        assertNotNull(members.findById(guestMember).orElseThrow().getLeftAt());
+    }
+
+    @Test
+    void anExpiredMemberDoesNotCloseTheRoom() {
+        UUID host = saveUser(UserType.GUEST, Duration.ofHours(2));
+        UUID guest = saveUser(UserType.GUEST, Duration.ofHours(-2));
+        UUID room = saveRoom("TESTGB", host);
+        UUID hostMember = saveMember(room, host);
+        UUID guestMember = saveMember(room, guest);
+
+        cleanup.removeExpiredGuests();
+
+        assertEquals(RoomStatus.ACTIVE, rooms.findById(room).orElseThrow().getStatus());
+        assertNull(members.findById(hostMember).orElseThrow().getLeftAt());
+        RoomMember removed = members.findById(guestMember).orElseThrow();
+        assertNull(removed.getUser());
+        assertNotNull(removed.getLeftAt());
+    }
+
+    private UUID saveRoom(String code, UUID hostId) {
+        return rooms.save(new Room(code, "Party", hostId, 20, Instant.now())).getId();
+    }
+
+    private UUID saveMember(UUID roomId, UUID userId) {
+        return members.save(new RoomMember(roomId, users.getReferenceById(userId), "Asha", Instant.now())).getId();
+    }
 
     @Test
     void removesOnlyLongExpiredGuests() {
