@@ -43,7 +43,7 @@ public class RoomService {
     public RoomResponse create(UserResponse creator, CreateRoomRequest request) {
         String displayName = Objects.requireNonNullElse(request.displayName(), creator.displayName());
         String name = Objects.requireNonNullElse(request.name(), displayName + "'s room");
-        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        Instant now = now();
 
         Room room = rooms.save(new Room(unusedCode(), name, creator.id(), maxQueueCapacity, now));
         // A reference avoids loading the user again
@@ -61,15 +61,14 @@ public class RoomService {
         requireOpen(room);
 
         String displayName = Objects.requireNonNullElse(request.displayName(), user.displayName());
-        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
         RoomMember member = members.findByRoomIdAndUserId(room.getId(), user.id()).orElse(null);
 
         if (member == null) {
-            members.save(new RoomMember(room.getId(), users.getReferenceById(user.id()), displayName, now));
+            members.save(new RoomMember(room.getId(), users.getReferenceById(user.id()), displayName, now()));
         } else if (member.isRemoved()) {
             throw removedFromRoom();
         } else if (!member.isActive()) {
-            member.rejoin(displayName, now);
+            member.rejoin(displayName, now());
         }
         // An active member is left unchanged, so repeating a join is harmless
 
@@ -81,7 +80,63 @@ public class RoomService {
         Room room = rooms.findByRoomCode(normalise(roomCode))
                 .orElseThrow(RoomService::roomNotFound);
         requireOpen(room);
+        requireActiveMember(room, userId);
+        return toResponse(room);
+    }
 
+    @Transactional
+    public void leave(UUID userId, UUID roomId) {
+        Room room = lockOpenRoom(roomId);
+        RoomMember member = requireActiveMember(room, userId);
+        if (room.isHost(userId)) {
+            throw new ApiException(HttpStatus.CONFLICT, "HOST_CANNOT_LEAVE",
+                    "Transfer host ownership or close the room before leaving.");
+        }
+        member.leave(now());
+    }
+
+    @Transactional
+    public void removeMember(UUID hostId, UUID roomId, UUID targetId) {
+        Room room = lockRoomAsHost(roomId, hostId);
+        if (room.isHost(targetId)) {
+            throw new ApiException(HttpStatus.CONFLICT, "CANNOT_REMOVE_HOST", "The host cannot be removed.");
+        }
+        activeMember(room, targetId).remove(now());
+    }
+
+    @Transactional
+    public RoomResponse transferHost(UUID hostId, UUID roomId, UUID targetId) {
+        Room room = lockRoomAsHost(roomId, hostId);
+        activeMember(room, targetId);
+        room.transferHostTo(targetId);
+        return toResponse(room);
+    }
+
+    @Transactional
+    public void close(UUID hostId, UUID roomId) {
+        Room room = lockRoomAsHost(roomId, hostId);
+        Instant now = now();
+        members.findByRoomIdAndLeftAtIsNullOrderByJoinedAtAsc(roomId)
+                .forEach(member -> member.leave(now));
+        room.close(now);
+    }
+
+    private Room lockOpenRoom(UUID roomId) {
+        Room room = rooms.findByIdForUpdate(roomId).orElseThrow(RoomService::roomNotFound);
+        requireOpen(room);
+        return room;
+    }
+
+    private Room lockRoomAsHost(UUID roomId, UUID userId) {
+        Room room = lockOpenRoom(roomId);
+        if (!room.isHost(userId)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "NOT_ROOM_HOST", "Only the host can do this.");
+        }
+        return room;
+    }
+
+    /** For the caller: explains why they have no access. */
+    private RoomMember requireActiveMember(Room room, UUID userId) {
         RoomMember member = members.findByRoomIdAndUserId(room.getId(), userId)
                 .orElseThrow(RoomService::notRoomMember);
         if (member.isRemoved()) {
@@ -90,11 +145,32 @@ public class RoomService {
         if (!member.isActive()) {
             throw notRoomMember();
         }
-        return toResponse(room);
+        return member;
+    }
+
+    /** For the person the host is acting on. */
+    private RoomMember activeMember(Room room, UUID userId) {
+        return members.findByRoomIdAndUserId(room.getId(), userId)
+                .filter(RoomMember::isActive)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "MEMBER_NOT_FOUND",
+                        "That person is not in this room."));
     }
 
     private RoomResponse toResponse(Room room) {
         return RoomResponse.from(room, members.findByRoomIdAndLeftAtIsNullOrderByJoinedAtAsc(room.getId()));
+    }
+
+    // The unique constraint still protects against two requests picking the same code
+    private String unusedCode() {
+        String code;
+        do {
+            code = RoomCodes.generate();
+        } while (rooms.existsByRoomCode(code));
+        return code;
+    }
+
+    private static Instant now() {
+        return Instant.now().truncatedTo(ChronoUnit.MICROS);
     }
 
     private static String normalise(String roomCode) {
@@ -117,14 +193,5 @@ public class RoomService {
 
     private static ApiException removedFromRoom() {
         return new ApiException(HttpStatus.FORBIDDEN, "REMOVED_FROM_ROOM", "You were removed from this room.");
-    }
-
-    // The unique constraint still protects against two requests picking the same code
-    private String unusedCode() {
-        String code;
-        do {
-            code = RoomCodes.generate();
-        } while (rooms.existsByRoomCode(code));
-        return code;
     }
 }
