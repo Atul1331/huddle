@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.huddle.repository.VoteRepository;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -34,9 +35,10 @@ public class RoomService {
     private final QueueService queueService;
     private final int maxQueueCapacity;
     private final int maxVotesPerUser;
+    private final VoteRepository votes;
 
     public RoomService(RoomRepository rooms, RoomMemberRepository members, UserRepository users,
-                       RoomAccess access, QueueEntryRepository entries, QueueService queueService,
+                       RoomAccess access, QueueEntryRepository entries, QueueService queueService, VoteRepository votes,
                        @Value("${huddle.room.max-queue-capacity}") int maxQueueCapacity,
                        @Value("${huddle.room.max-votes-per-user}") int maxVotesPerUser) {
         this.rooms = rooms;
@@ -47,6 +49,7 @@ public class RoomService {
         this.queueService = queueService;
         this.maxQueueCapacity = maxQueueCapacity;
         this.maxVotesPerUser = maxVotesPerUser;
+        this.votes = votes;
     }
 
     /** The room and the host's membership are saved together, or not at all. */
@@ -105,6 +108,7 @@ public class RoomService {
                     "Transfer host ownership or close the room before leaving.");
         }
         member.leave(now());
+        votes.deleteByRoomAndUser(roomId, userId);
     }
 
     @Transactional
@@ -114,6 +118,7 @@ public class RoomService {
             throw new ApiException(HttpStatus.CONFLICT, "CANNOT_REMOVE_HOST", "The host cannot be removed.");
         }
         activeMember(room, targetId).remove(now());
+        votes.deleteByRoomAndUser(roomId, targetId);
     }
 
     @Transactional
