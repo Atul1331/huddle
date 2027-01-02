@@ -9,6 +9,7 @@ import com.huddle.repository.QueueEntryRepository;
 import com.huddle.repository.RoomMemberRepository;
 import com.huddle.repository.RoomRepository;
 import com.huddle.repository.UserRepository;
+import com.huddle.websocket.PresenceRegistry;
 import com.huddle.websocket.RoomEvents;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -37,12 +38,13 @@ public class RoomService {
     private final VoteRepository votes;
     private final PlaybackService playback;
     private final RoomEvents events;
+    private final PresenceRegistry presence;
 
     public RoomService(RoomRepository rooms, RoomMemberRepository members, UserRepository users,
                        RoomAccess access, QueueEntryRepository entries, QueueService queueService, VoteRepository votes,
                        @Value("${huddle.room.max-queue-capacity}") int maxQueueCapacity,
                        @Value("${huddle.room.max-votes-per-user}") int maxVotesPerUser,
-                       PlaybackService playback, RoomEvents events) {
+                       PlaybackService playback, RoomEvents events, PresenceRegistry presence) {
         this.rooms = rooms;
         this.members = members;
         this.users = users;
@@ -54,6 +56,7 @@ public class RoomService {
         this.votes = votes;
         this.playback = playback;
         this.events = events;
+        this.presence = presence;
     }
 
     /** The room and the host's membership are saved together, or not at all. */
@@ -139,6 +142,10 @@ public class RoomService {
         if (!room.isHost(targetId)) {
             room.transferHostTo(targetId);
             events.publish(RoomEventType.HOST_CHANGED, roomId, targetId);
+            // An offline new host gets a timer from the closing job (Part 3)
+            if (presence.isConnected(targetId)) {
+                playback.startNextIfIdle(room);
+            }
         }
         return toResponse(room, hostId);
     }

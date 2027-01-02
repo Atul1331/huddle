@@ -19,10 +19,13 @@ public class HostPresenceService {
     private final RoomRepository rooms;
     private final PresenceRegistry presence;
     private final RoomEvents events;
+    private final PlaybackService playback;
 
-    public HostPresenceService(RoomRepository rooms, PresenceRegistry presence, RoomEvents events) {
+    public HostPresenceService(RoomRepository rooms, PresenceRegistry presence, PlaybackService playback,
+                               RoomEvents events) {
         this.rooms = rooms;
         this.presence = presence;
+        this.playback = playback;
         this.events = events;
     }
 
@@ -38,9 +41,12 @@ public class HostPresenceService {
             if (connected) {
                 if (room.markHostReconnected()) {
                     events.publish(RoomEventType.HOST_RECONNECTED, room.getId(), userId);
+                    // Starts anything added while they were away
+                    playback.startNextIfIdle(room);
                 }
             } else if (room.markHostDisconnected(now)) {
                 events.publish(RoomEventType.HOST_DISCONNECTED, room.getId(), userId);
+                playback.pauseForAbsentHost(room.getId(), now);
             }
         }
     }

@@ -71,6 +71,8 @@ public class Room {
 
     public void transferHostTo(UUID userId) {
         this.hostUserId = userId;
+        // The timer belonged to the previous host
+        this.hostDisconnectedAt = null;
     }
 
     public void close(Instant now) {

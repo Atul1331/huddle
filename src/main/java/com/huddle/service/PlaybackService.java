@@ -104,11 +104,21 @@ public class PlaybackService {
         return advance(hostId, roomId, sessionId, PlaybackEndReason.COMPLETED, RoomEventType.SONG_COMPLETED);
     }
 
-    /** The caller must hold the room lock. */
+    /** Does nothing while the host is away. The caller must hold the room lock. */
     void startNextIfIdle(Room room) {
-        if (sessions.findByRoomIdAndEndedAtIsNull(room.getId()).isEmpty()) {
+        if (room.getHostDisconnectedAt() == null
+                && sessions.findByRoomIdAndEndedAtIsNull(room.getId()).isEmpty()) {
             startNext(room);
         }
+    }
+
+    /** The only speaker has gone. The caller must hold the room lock. */
+    void pauseForAbsentHost(UUID roomId, Instant now) {
+        sessions.findByRoomIdAndEndedAtIsNull(roomId).ifPresent(session -> {
+            if (session.pause(session.positionAt(now), now)) {
+                events.publish(RoomEventType.SONG_PAUSED, roomId, null);
+            }
+        });
     }
 
     /** The caller must hold the room lock. */
