@@ -31,7 +31,6 @@ public class RoomService {
     private final RoomMemberRepository members;
     private final UserRepository users;
     private final RoomAccess access;
-    private final QueueEntryRepository entries;
     private final QueueService queueService;
     private final int maxQueueCapacity;
     private final int maxVotesPerUser;
@@ -39,9 +38,10 @@ public class RoomService {
     private final PlaybackService playback;
     private final RoomEvents events;
     private final PresenceRegistry presence;
+    private final RoomCloser closer;
 
     public RoomService(RoomRepository rooms, RoomMemberRepository members, UserRepository users,
-                       RoomAccess access, QueueEntryRepository entries, QueueService queueService, VoteRepository votes,
+                       RoomAccess access, QueueService queueService, RoomCloser closer, VoteRepository votes,
                        @Value("${huddle.room.max-queue-capacity}") int maxQueueCapacity,
                        @Value("${huddle.room.max-votes-per-user}") int maxVotesPerUser,
                        PlaybackService playback, RoomEvents events, PresenceRegistry presence) {
@@ -49,7 +49,7 @@ public class RoomService {
         this.members = members;
         this.users = users;
         this.access = access;
-        this.entries = entries;
+        this.closer = closer;
         this.queueService = queueService;
         this.maxQueueCapacity = maxQueueCapacity;
         this.maxVotesPerUser = maxVotesPerUser;
@@ -152,17 +152,7 @@ public class RoomService {
 
     @Transactional
     public void close(UUID hostId, UUID roomId) {
-        Room room = access.lockRoomAsHost(roomId, hostId);
-        Instant now = now();
-        // Read before everyone is marked as left
-        List<UUID> recipients = events.activeUserIds(roomId);
-        members.findByRoomIdAndLeftAtIsNullOrderByJoinedAtAsc(roomId)
-                .forEach(member -> member.leave(now));
-        room.close(now);
-        playback.endForClosedRoom(roomId, now);
-        events.publish(RoomEventType.ROOM_CLOSED, roomId, null, recipients);
-        // Last: this bulk update clears the persistence context, after saving the changes above
-        entries.removeAllQueued(roomId);
+        closer.close(access.lockRoomAsHost(roomId, hostId), now());
     }
 
     /** For the person the host is acting on. */

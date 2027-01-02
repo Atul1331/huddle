@@ -20,13 +20,15 @@ public class HostPresenceService {
     private final PresenceRegistry presence;
     private final RoomEvents events;
     private final PlaybackService playback;
+    private final RoomCloser closer;
 
     public HostPresenceService(RoomRepository rooms, PresenceRegistry presence, PlaybackService playback,
-                               RoomEvents events) {
+                               RoomEvents events, RoomCloser closer) {
         this.rooms = rooms;
         this.presence = presence;
         this.playback = playback;
         this.events = events;
+        this.closer = closer;
     }
 
     /** Brings the rooms this user hosts in line with whether they are connected. */
@@ -49,5 +51,20 @@ public class HostPresenceService {
                 playback.pauseForAbsentHost(room.getId(), now);
             }
         }
+    }
+
+    /** Checks again under the lock, so a host who has just returned keeps the room. */
+    @Transactional
+    public boolean closeIfExpired(UUID roomId, Instant cutoff) {
+        Room room = rooms.findByIdForUpdate(roomId).orElse(null);
+        if (room == null || room.isClosed()) {
+            return false;
+        }
+        Instant since = room.getHostDisconnectedAt();
+        if (since == null || since.isAfter(cutoff) || presence.isConnected(room.getHostUserId())) {
+            return false;
+        }
+        closer.close(room, Instant.now().truncatedTo(ChronoUnit.MICROS));
+        return true;
     }
 }

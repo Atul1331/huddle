@@ -171,6 +171,18 @@ class GuestCleanupServiceTest {
         assertEquals(Set.of(host), sent.recipients());
     }
 
+    @Test
+    void closesEveryRoomOfAnExpiredHost() {
+        UUID host = saveUser(UserType.GUEST, Duration.ofHours(-2));
+        UUID first = saveRoom("TESTGX", host);
+        UUID second = saveRoom("TESTGY", host);
+
+        cleanup.removeExpiredGuests();
+
+        assertEquals(RoomStatus.CLOSED, rooms.findById(first).orElseThrow().getStatus());
+        assertEquals(RoomStatus.CLOSED, rooms.findById(second).orElseThrow().getStatus());
+    }
+
     private List<RoomEvents.Notification> notificationsFor(UUID room) {
         return recorded.stream(RoomEvents.Notification.class)
                 .filter(notification -> notification.event().roomId().equals(room))

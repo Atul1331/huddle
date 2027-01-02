@@ -3,7 +3,6 @@ package com.huddle.service;
 import com.huddle.entity.Room;
 import com.huddle.enums.RoomEventType;
 import com.huddle.enums.UserType;
-import com.huddle.repository.QueueEntryRepository;
 import com.huddle.repository.RoomMemberRepository;
 import com.huddle.repository.RoomRepository;
 import com.huddle.repository.UserRepository;
@@ -29,17 +28,15 @@ public class GuestCleanupService {
     private final UserRepository users;
     private final RoomRepository rooms;
     private final RoomMemberRepository members;
-    private final QueueEntryRepository entries;
-    private final PlaybackService playback;
+    private final RoomCloser closer;
     private final RoomEvents events;
 
     public GuestCleanupService(UserRepository users, RoomRepository rooms, RoomMemberRepository members,
-                               QueueEntryRepository entries, PlaybackService playback, RoomEvents events) {
+                               RoomCloser closer, RoomEvents events) {
         this.users = users;
         this.rooms = rooms;
         this.members = members;
-        this.entries = entries;
-        this.playback = playback;
+        this.closer = closer;
         this.events = events;
     }
 
@@ -54,13 +51,9 @@ public class GuestCleanupService {
         }
 
         // Lock and close their rooms first, so nobody can join in between
-        List<Room> hosted = rooms.findActiveByHostsForUpdate(expired);
-        hosted.forEach(room -> events.publish(RoomEventType.ROOM_CLOSED, room.getId(), null,
-                events.activeUserIds(room.getId())));
-        hosted.forEach(room -> playback.endForClosedRoom(room.getId(), now));
-        hosted.forEach(room -> room.close(now));
-        hosted.forEach(room -> members.markAllLeft(room.getId(), now));
-        hosted.forEach(room -> entries.removeAllQueued(room.getId()));
+        List<UUID> hosted = rooms.findActiveByHostsForUpdate(expired).stream().map(Room::getId).toList();
+        // Each room is loaded again, because closing one detaches the others
+        hosted.forEach(roomId -> closer.close(rooms.findByIdForUpdate(roomId).orElseThrow(), now));
 
         // Closed rooms have no active members left, so these are the other rooms
         List<UUID> leftRooms = members.findRoomIdsWithActiveMembers(expired);
