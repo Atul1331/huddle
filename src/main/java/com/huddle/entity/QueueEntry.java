@@ -67,6 +67,14 @@ public class QueueEntry {
         this.status = QueueStatus.REMOVED;
     }
 
+    public void play() {
+        this.status = QueueStatus.PLAYING;
+    }
+
+    public void finish() {
+        this.status = QueueStatus.PLAYED;
+    }
+
     public UUID getId() {
         return id;
     }
