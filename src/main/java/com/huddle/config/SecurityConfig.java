@@ -37,6 +37,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/guests").permitAll()
+                        // The token is checked in the STOMP CONNECT frame instead
+                        .requestMatchers(HttpMethod.GET, "/ws").permitAll()
                         .anyRequest().authenticated())
                 // Sends 401s through GlobalExceptionHandler, so the format matches other errors
                 .exceptionHandling(e -> e.authenticationEntryPoint((request, response, ex) -> {

@@ -15,6 +15,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 
 import java.util.UUID;
 
@@ -161,6 +162,40 @@ class PlaybackControllerTest {
         command(host, "next", UUID.randomUUID().toString())
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("STALE_PLAYBACK"));
+    }
+
+    @Test
+    void thePlayingSongCannotBeVotedForOrRemoved() throws Exception {
+        add(ravi, "First");
+        String playing = JsonPath.read(view(host).andReturn().getResponse().getContentAsString(),
+                "$.current.entryId");
+        String entryPath = "/api/rooms/" + roomId + "/queue/" + playing;
+
+        send(ravi, entryPath + "/vote", "{}")
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("QUEUE_ENTRY_NOT_FOUND"));
+        mvc.perform(delete(entryPath).header(HttpHeaders.AUTHORIZATION, "Bearer " + host))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("QUEUE_ENTRY_NOT_FOUND"));
+    }
+
+    @Test
+    void startingASongFreesItsVotes() throws Exception {
+        add(host, "Playing");
+        add(host, "Second");
+        add(host, "Third");
+        String queue = add(host, "Fourth");
+        String path = "/api/rooms/" + roomId + "/queue/";
+        String second = JsonPath.read(queue, "$[0].entryId");
+        String third = JsonPath.read(queue, "$[1].entryId");
+        String fourth = JsonPath.read(queue, "$[2].entryId");
+        send(ravi, path + second + "/vote", "{}").andExpect(status().isOk());
+        send(ravi, path + third + "/vote", "{}").andExpect(status().isOk());
+        send(ravi, path + fourth + "/vote", "{}").andExpect(status().isConflict());
+
+        command(host, "next", sessionId()).andExpect(jsonPath("$.current.song.title").value("Second"));
+
+        send(ravi, path + fourth + "/vote", "{}").andExpect(status().isOk());
     }
 
     /** Adds a new song and returns the waiting queue. */
