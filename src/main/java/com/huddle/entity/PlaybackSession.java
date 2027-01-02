@@ -14,6 +14,7 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -68,21 +69,32 @@ public class PlaybackSession {
     }
 
     /** Pausing a paused song changes nothing. */
-    public void pause(int position, Instant now) {
+    public boolean pause(int position, Instant now) {
         if (status == PlaybackStatus.PAUSED) {
-            return;
+            return false;
         }
         status = PlaybackStatus.PAUSED;
         moveTo(position, now);
+        return true;
     }
 
     /** Resuming a playing song changes nothing. */
-    public void resume(Instant now) {
+    public boolean resume(Instant now) {
         if (status == PlaybackStatus.PLAYING) {
-            return;
+            return false;
         }
         status = PlaybackStatus.PLAYING;
         positionUpdatedAt = now;
+        return true;
+    }
+
+    /** Where the song should be at the given time, going by the last report. */
+    public int positionAt(Instant now) {
+        if (status == PlaybackStatus.PAUSED) {
+            return positionSeconds;
+        }
+        long expected = positionSeconds + Duration.between(positionUpdatedAt, now).toSeconds();
+        return (int) Math.min(expected, queueEntry.getSong().getDurationSeconds());
     }
 
     /** The position is kept within the song. */

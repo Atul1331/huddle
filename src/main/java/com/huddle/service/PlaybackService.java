@@ -9,12 +9,14 @@ import com.huddle.entity.Room;
 import com.huddle.entity.RoomMember;
 import com.huddle.enums.PlaybackEndReason;
 import com.huddle.enums.QueueStatus;
+import com.huddle.enums.RoomEventType;
 import com.huddle.exception.ApiException;
 import com.huddle.repository.PlaybackSessionRepository;
 import com.huddle.repository.QueueEntryRepository;
 import com.huddle.repository.RoomMemberRepository;
 import com.huddle.repository.VoteRepository;
 import com.huddle.repository.VoteTally;
+import com.huddle.websocket.RoomEvents;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,22 +32,27 @@ import java.util.stream.Collectors;
 @Service
 public class PlaybackService {
 
+    // A report further than this from the expected position is treated as a seek
+    private static final int SEEK_TOLERANCE_SECONDS = 3;
+
     private final PlaybackSessionRepository sessions;
     private final QueueEntryRepository entries;
     private final VoteRepository votes;
     private final RoomMemberRepository members;
     private final RoomAccess access;
     private final SongService songService;
+    private final RoomEvents events;
 
     public PlaybackService(PlaybackSessionRepository sessions, QueueEntryRepository entries,
                            VoteRepository votes, RoomMemberRepository members, RoomAccess access,
-                           SongService songService) {
+                           SongService songService, RoomEvents events) {
         this.sessions = sessions;
         this.entries = entries;
         this.votes = votes;
         this.members = members;
         this.access = access;
         this.songService = songService;
+        this.events = events;
     }
 
     @Transactional(readOnly = true)
@@ -58,14 +65,18 @@ public class PlaybackService {
     @Transactional
     public PlaybackResponse pause(UUID hostId, UUID roomId, UUID sessionId, int position) {
         access.lockRoomAsHost(roomId, hostId);
-        requireCurrent(roomId, sessionId).pause(position, now());
+        if (requireCurrent(roomId, sessionId).pause(position, now())) {
+            events.publish(RoomEventType.SONG_PAUSED, roomId, null);
+        }
         return stateOf(roomId);
     }
 
     @Transactional
     public PlaybackResponse resume(UUID hostId, UUID roomId, UUID sessionId) {
         access.lockRoomAsHost(roomId, hostId);
-        requireCurrent(roomId, sessionId).resume(now());
+        if (requireCurrent(roomId, sessionId).resume(now())) {
+            events.publish(RoomEventType.SONG_RESUMED, roomId, null);
+        }
         return stateOf(roomId);
     }
 
@@ -73,18 +84,24 @@ public class PlaybackService {
     @Transactional
     public PlaybackResponse updatePosition(UUID hostId, UUID roomId, UUID sessionId, int position) {
         access.lockRoomAsHost(roomId, hostId);
-        requireCurrent(roomId, sessionId).moveTo(position, now());
+        PlaybackSession session = requireCurrent(roomId, sessionId);
+        Instant now = now();
+        int expected = session.positionAt(now);
+        session.moveTo(position, now);
+        if (Math.abs(session.getPositionSeconds() - expected) > SEEK_TOLERANCE_SECONDS) {
+            events.publish(RoomEventType.PLAYBACK_SEEKED, roomId, null);
+        }
         return stateOf(roomId);
     }
 
     @Transactional
     public PlaybackResponse next(UUID hostId, UUID roomId, UUID sessionId) {
-        return advance(hostId, roomId, sessionId, PlaybackEndReason.SKIPPED);
+        return advance(hostId, roomId, sessionId, PlaybackEndReason.SKIPPED, RoomEventType.SONG_SKIPPED);
     }
 
     @Transactional
     public PlaybackResponse complete(UUID hostId, UUID roomId, UUID sessionId) {
-        return advance(hostId, roomId, sessionId, PlaybackEndReason.COMPLETED);
+        return advance(hostId, roomId, sessionId, PlaybackEndReason.COMPLETED, RoomEventType.SONG_COMPLETED);
     }
 
     /** The caller must hold the room lock. */
@@ -100,11 +117,13 @@ public class PlaybackService {
                 .ifPresent(session -> session.end(PlaybackEndReason.ROOM_CLOSED, now));
     }
 
-    private PlaybackResponse advance(UUID hostId, UUID roomId, UUID sessionId, PlaybackEndReason reason) {
+    private PlaybackResponse advance(UUID hostId, UUID roomId, UUID sessionId,
+                                     PlaybackEndReason reason, RoomEventType event) {
         Room room = access.lockRoomAsHost(roomId, hostId);
         requireCurrent(roomId, sessionId).end(reason, now());
         // Written before the next session is inserted, because only one may be open
         sessions.flush();
+        events.publish(event, roomId, null);
         startNext(room);
         return stateOf(roomId);
     }
@@ -132,6 +151,7 @@ public class PlaybackService {
             }
             entry.play();
             sessions.save(new PlaybackSession(room.getId(), entry, now()));
+            events.publish(RoomEventType.SONG_STARTED, room.getId(), null);
             return;
         }
     }

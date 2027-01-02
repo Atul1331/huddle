@@ -50,6 +50,9 @@ class RoomEventsTest {
     @Autowired
     private SongRepository songs;
 
+    @Autowired
+    private PlaybackService playback;
+
     private UserResponse host;
     private UserResponse ravi;
     private RoomResponse room;
@@ -122,6 +125,35 @@ class RoomEventsTest {
         assertThrows(ApiException.class, () -> queue.add(ravi.id(), room.id(), UUID.randomUUID()));
 
         assertEquals(before, sent().size());
+    }
+
+    @Test
+    void playbackChangesAreAnnouncedOnce() {
+        UUID song = newSong();
+        queue.add(host.id(), room.id(), song);
+        queue.add(host.id(), room.id(), song);
+        UUID first = currentSession();
+
+        playback.pause(host.id(), room.id(), first, 10);
+        playback.pause(host.id(), room.id(), first, 20);
+        playback.resume(host.id(), room.id(), first);
+        playback.resume(host.id(), room.id(), first);
+        playback.updatePosition(host.id(), room.id(), first, 11); // routine report
+        playback.updatePosition(host.id(), room.id(), first, 60); // seek
+        playback.next(host.id(), room.id(), first);
+        playback.complete(host.id(), room.id(), currentSession());
+
+        Set<RoomEventType> types = Set.of(RoomEventType.SONG_STARTED, RoomEventType.SONG_PAUSED,
+                RoomEventType.SONG_RESUMED, RoomEventType.PLAYBACK_SEEKED, RoomEventType.SONG_SKIPPED,
+                RoomEventType.SONG_COMPLETED);
+        assertEquals(List.of(RoomEventType.SONG_STARTED, RoomEventType.SONG_PAUSED,
+                        RoomEventType.SONG_RESUMED, RoomEventType.PLAYBACK_SEEKED, RoomEventType.SONG_SKIPPED,
+                        RoomEventType.SONG_STARTED, RoomEventType.SONG_COMPLETED),
+                sent().stream().map(n -> n.event().type()).filter(types::contains).toList());
+    }
+
+    private UUID currentSession() {
+        return playback.get(host.id(), room.id()).current().sessionId();
     }
 
     private UUID newSong() {
