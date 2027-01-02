@@ -44,6 +44,10 @@ public class Room {
     @Column(name = "closed_at")
     private Instant closedAt;
 
+    /** Null while the host is connected. */
+    @Column(name = "host_disconnected_at")
+    private Instant hostDisconnectedAt;
+
     protected Room() {
         // Required by JPA
     }
@@ -72,6 +76,28 @@ public class Room {
     public void close(Instant now) {
         this.status = RoomStatus.CLOSED;
         this.closedAt = now;
+    }
+
+    /** False if already marked, so the grace period is not restarted. */
+    public boolean markHostDisconnected(Instant now) {
+        if (hostDisconnectedAt != null) {
+            return false;
+        }
+        this.hostDisconnectedAt = now;
+        return true;
+    }
+
+    /** False if the host was not marked as away. */
+    public boolean markHostReconnected() {
+        if (hostDisconnectedAt == null) {
+            return false;
+        }
+        this.hostDisconnectedAt = null;
+        return true;
+    }
+
+    public Instant getHostDisconnectedAt() {
+        return hostDisconnectedAt;
     }
 
     public UUID getId() {

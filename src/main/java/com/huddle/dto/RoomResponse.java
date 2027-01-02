@@ -14,6 +14,7 @@ public record RoomResponse(
         String name,
         RoomStatus status,
         UUID hostUserId,
+        Instant hostDisconnectedAt,
         int maxQueueCapacity,
         int maxVotesPerUser,
         Instant createdAt,
@@ -24,7 +25,8 @@ public record RoomResponse(
     public static RoomResponse from(Room room, List<RoomMember> activeMembers, PlaybackResponse playback,
                                     List<QueueItemResponse> queue, int maxVotesPerUser) {
         return new RoomResponse(room.getId(), room.getRoomCode(), room.getName(), room.getStatus(),
-                room.getHostUserId(), room.getMaxQueueCapacity(), maxVotesPerUser, room.getCreatedAt(),
+                room.getHostUserId(), room.getHostDisconnectedAt(), room.getMaxQueueCapacity(), maxVotesPerUser,
+                room.getCreatedAt(),
                 activeMembers.stream().map(MemberResponse::from).toList(),
                 playback,
                 queue);
