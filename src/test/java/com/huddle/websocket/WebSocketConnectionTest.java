@@ -1,9 +1,11 @@
 package com.huddle.websocket;
 
 import com.huddle.entity.User;
+import com.huddle.enums.RoomEventType;
 import com.huddle.enums.UserType;
 import com.huddle.repository.UserRepository;
 import com.huddle.service.SessionService;
+import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,6 +17,8 @@ import org.springframework.messaging.simp.stomp.StompHeaders;
 import org.springframework.messaging.simp.stomp.StompSession;
 import org.springframework.messaging.simp.stomp.StompSessionHandlerAdapter;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.socket.WebSocketHttpHeaders;
 import org.springframework.web.socket.client.standard.StandardWebSocketClient;
 import org.springframework.web.socket.messaging.WebSocketStompClient;
@@ -49,6 +53,12 @@ class WebSocketConnectionTest {
 
     @Autowired
     private SimpMessagingTemplate messaging;
+
+    @Autowired
+    private RoomEvents roomEvents;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     private final WebSocketStompClient client = new WebSocketStompClient(new StandardWebSocketClient());
     private final List<UUID> createdUsers = new ArrayList<>();
@@ -114,6 +124,31 @@ class WebSocketConnectionTest {
         CompletableFuture<StompSession> attempt = start(null, handshake, new Errors());
 
         assertThrows(ExecutionException.class, () -> attempt.get(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void eventsAreSentOnlyAfterACommit() throws Exception {
+        Guest asha = guest("Asha");
+        BlockingQueue<String> events = listen(connect(asha.token(), new Errors()));
+        assertNotNull(sendUntilReceived(asha, "ready", events));
+        while (events.poll(500, TimeUnit.MILLISECONDS) != null) {
+            // drain the extra "ready" messages
+        }
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        UUID roomId = UUID.randomUUID();
+
+        transaction.executeWithoutResult(status -> {
+            roomEvents.publish(RoomEventType.SONG_ADDED, roomId, null, List.of(asha.id()));
+            status.setRollbackOnly();
+        });
+        assertNull(events.poll(500, TimeUnit.MILLISECONDS));
+
+        transaction.executeWithoutResult(status ->
+                roomEvents.publish(RoomEventType.SONG_STARTED, roomId, null, List.of(asha.id())));
+        String event = events.poll(5, TimeUnit.SECONDS);
+        assertNotNull(event);
+        assertEquals("SONG_STARTED", JsonPath.read(event, "$.type"));
+        assertEquals(roomId.toString(), JsonPath.read(event, "$.roomId"));
     }
 
     private record Guest(UUID id, String token) {

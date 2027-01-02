@@ -37,4 +37,11 @@ public interface RoomMemberRepository extends JpaRepository<RoomMember, UUID> {
     /** Includes people who have left, to name who added a song. */
     @EntityGraph(attributePaths = "user")
     List<RoomMember> findByRoomIdAndUserIdIn(UUID roomId, Collection<UUID> userIds);
+
+
+    @Query("select m.user.id from RoomMember m where m.roomId = :roomId and m.leftAt is null")
+    List<UUID> findActiveUserIds(@Param("roomId") UUID roomId);
+
+    @Query("select distinct m.roomId from RoomMember m where m.user.id in :userIds and m.leftAt is null")
+    List<UUID> findRoomIdsWithActiveMembers(@Param("userIds") Collection<UUID> userIds);
 }

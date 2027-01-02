@@ -3,11 +3,13 @@ package com.huddle.service;
 import com.huddle.dto.*;
 import com.huddle.entity.Room;
 import com.huddle.entity.RoomMember;
+import com.huddle.enums.RoomEventType;
 import com.huddle.exception.ApiException;
 import com.huddle.repository.QueueEntryRepository;
 import com.huddle.repository.RoomMemberRepository;
 import com.huddle.repository.RoomRepository;
 import com.huddle.repository.UserRepository;
+import com.huddle.websocket.RoomEvents;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -34,12 +36,13 @@ public class RoomService {
     private final int maxVotesPerUser;
     private final VoteRepository votes;
     private final PlaybackService playback;
+    private final RoomEvents events;
 
     public RoomService(RoomRepository rooms, RoomMemberRepository members, UserRepository users,
                        RoomAccess access, QueueEntryRepository entries, QueueService queueService, VoteRepository votes,
                        @Value("${huddle.room.max-queue-capacity}") int maxQueueCapacity,
                        @Value("${huddle.room.max-votes-per-user}") int maxVotesPerUser,
-                       PlaybackService playback) {
+                       PlaybackService playback, RoomEvents events) {
         this.rooms = rooms;
         this.members = members;
         this.users = users;
@@ -50,6 +53,7 @@ public class RoomService {
         this.maxVotesPerUser = maxVotesPerUser;
         this.votes = votes;
         this.playback = playback;
+        this.events = events;
     }
 
     /** The room and the host's membership are saved together, or not at all. */
@@ -77,6 +81,7 @@ public class RoomService {
 
         String displayName = Objects.requireNonNullElse(request.displayName(), user.displayName());
         RoomMember member = members.findByRoomIdAndUserId(room.getId(), user.id()).orElse(null);
+        boolean joined = true;
 
         if (member == null) {
             members.save(new RoomMember(room.getId(), users.getReferenceById(user.id()), displayName, now()));
@@ -84,9 +89,13 @@ public class RoomService {
             throw RoomAccess.removedFromRoom();
         } else if (!member.isActive()) {
             member.rejoin(displayName, now());
+        } else {
+            joined = false; // repeating a join is harmless
         }
-        // An active member is left unchanged, so repeating a join is harmless
 
+        if (joined) {
+            events.publish(RoomEventType.USER_JOINED, room.getId(), user.id());
+        }
         return toResponse(room, user.id());
     }
 
@@ -109,6 +118,7 @@ public class RoomService {
         }
         member.leave(now());
         votes.deleteByRoomAndUser(roomId, userId);
+        events.publish(RoomEventType.USER_LEFT, roomId, userId);
     }
 
     @Transactional
@@ -119,13 +129,17 @@ public class RoomService {
         }
         activeMember(room, targetId).remove(now());
         votes.deleteByRoomAndUser(roomId, targetId);
+        events.publish(RoomEventType.USER_REMOVED, roomId, targetId);
     }
 
     @Transactional
     public RoomResponse transferHost(UUID hostId, UUID roomId, UUID targetId) {
         Room room = access.lockRoomAsHost(roomId, hostId);
         activeMember(room, targetId);
-        room.transferHostTo(targetId);
+        if (!room.isHost(targetId)) {
+            room.transferHostTo(targetId);
+            events.publish(RoomEventType.HOST_CHANGED, roomId, targetId);
+        }
         return toResponse(room, hostId);
     }
 
@@ -133,10 +147,13 @@ public class RoomService {
     public void close(UUID hostId, UUID roomId) {
         Room room = access.lockRoomAsHost(roomId, hostId);
         Instant now = now();
+        // Read before everyone is marked as left
+        List<UUID> recipients = events.activeUserIds(roomId);
         members.findByRoomIdAndLeftAtIsNullOrderByJoinedAtAsc(roomId)
                 .forEach(member -> member.leave(now));
         room.close(now);
         playback.endForClosedRoom(roomId, now);
+        events.publish(RoomEventType.ROOM_CLOSED, roomId, null, recipients);
         // Last: this bulk update clears the persistence context, after saving the changes above
         entries.removeAllQueued(roomId);
     }

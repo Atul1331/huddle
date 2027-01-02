@@ -1,26 +1,29 @@
 package com.huddle.service;
 
 import com.huddle.entity.*;
-import com.huddle.enums.PlaybackEndReason;
-import com.huddle.enums.QueueStatus;
-import com.huddle.enums.RoomStatus;
-import com.huddle.enums.UserType;
+import com.huddle.enums.*;
 import com.huddle.repository.*;
 import com.huddle.security.SessionTokens;
+import com.huddle.websocket.RoomEvents;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest
 @ActiveProfiles("test")
+@RecordApplicationEvents
 @Transactional // every test is rolled back
 class GuestCleanupServiceTest {
 
@@ -47,6 +50,9 @@ class GuestCleanupServiceTest {
 
     @Autowired
     private PlaybackSessionRepository playbackSessions;
+
+    @Autowired
+    private ApplicationEvents recorded;
 
     @Test
     void closingAnExpiredHostsRoomRemovesWaitingSongs() {
@@ -133,6 +139,42 @@ class GuestCleanupServiceTest {
 
         assertEquals(PlaybackEndReason.ROOM_CLOSED,
                 playbackSessions.findById(session).orElseThrow().getEndReason());
+    }
+
+    @Test
+    void membersHearThatAnExpiredHostsRoomClosed() {
+        UUID host = saveUser(UserType.GUEST, Duration.ofHours(-2));
+        UUID guest = saveUser(UserType.GUEST, Duration.ofHours(2));
+        UUID room = saveRoom("TESTGD", host);
+        saveMember(room, host);
+        saveMember(room, guest);
+
+        cleanup.removeExpiredGuests();
+
+        RoomEvents.Notification sent = notificationsFor(room).getFirst();
+        assertEquals(RoomEventType.ROOM_CLOSED, sent.event().type());
+        assertEquals(Set.of(host, guest), sent.recipients());
+    }
+
+    @Test
+    void membersHearThatAnExpiredGuestLeft() {
+        UUID host = saveUser(UserType.GUEST, Duration.ofHours(2));
+        UUID guest = saveUser(UserType.GUEST, Duration.ofHours(-2));
+        UUID room = saveRoom("TESTGE", host);
+        saveMember(room, host);
+        saveMember(room, guest);
+
+        cleanup.removeExpiredGuests();
+
+        RoomEvents.Notification sent = notificationsFor(room).getFirst();
+        assertEquals(RoomEventType.USER_LEFT, sent.event().type());
+        assertEquals(Set.of(host), sent.recipients());
+    }
+
+    private List<RoomEvents.Notification> notificationsFor(UUID room) {
+        return recorded.stream(RoomEvents.Notification.class)
+                .filter(notification -> notification.event().roomId().equals(room))
+                .toList();
     }
 
     private UUID saveUser(UserType type, Duration expiresIn) {
