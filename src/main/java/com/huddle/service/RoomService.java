@@ -1,9 +1,6 @@
 package com.huddle.service;
 
-import com.huddle.dto.CreateRoomRequest;
-import com.huddle.dto.JoinRoomRequest;
-import com.huddle.dto.RoomResponse;
-import com.huddle.dto.UserResponse;
+import com.huddle.dto.*;
 import com.huddle.entity.Room;
 import com.huddle.entity.RoomMember;
 import com.huddle.exception.ApiException;
@@ -36,11 +33,13 @@ public class RoomService {
     private final int maxQueueCapacity;
     private final int maxVotesPerUser;
     private final VoteRepository votes;
+    private final PlaybackService playback;
 
     public RoomService(RoomRepository rooms, RoomMemberRepository members, UserRepository users,
                        RoomAccess access, QueueEntryRepository entries, QueueService queueService, VoteRepository votes,
                        @Value("${huddle.room.max-queue-capacity}") int maxQueueCapacity,
-                       @Value("${huddle.room.max-votes-per-user}") int maxVotesPerUser) {
+                       @Value("${huddle.room.max-votes-per-user}") int maxVotesPerUser,
+                       PlaybackService playback) {
         this.rooms = rooms;
         this.members = members;
         this.users = users;
@@ -50,6 +49,7 @@ public class RoomService {
         this.maxQueueCapacity = maxQueueCapacity;
         this.maxVotesPerUser = maxVotesPerUser;
         this.votes = votes;
+        this.playback = playback;
     }
 
     /** The room and the host's membership are saved together, or not at all. */
@@ -64,8 +64,8 @@ public class RoomService {
         RoomMember host = members.save(
                 new RoomMember(room.getId(), users.getReferenceById(creator.id()), displayName, now));
 
-        // A new room has an empty queue
-        return RoomResponse.from(room, List.of(host), List.of(), maxVotesPerUser);
+        // A new room is idle and has an empty queue
+        return RoomResponse.from(room, List.of(host), PlaybackResponse.idle(), List.of(), maxVotesPerUser);
     }
 
     /** The room row is locked, so joins and room changes happen one at a time. */
@@ -136,6 +136,7 @@ public class RoomService {
         members.findByRoomIdAndLeftAtIsNullOrderByJoinedAtAsc(roomId)
                 .forEach(member -> member.leave(now));
         room.close(now);
+        playback.endForClosedRoom(roomId, now);
         // Last: this bulk update clears the persistence context, after saving the changes above
         entries.removeAllQueued(roomId);
     }
@@ -150,7 +151,7 @@ public class RoomService {
 
     private RoomResponse toResponse(Room room, UUID userId) {
         return RoomResponse.from(room, members.findByRoomIdAndLeftAtIsNullOrderByJoinedAtAsc(room.getId()),
-                queueService.waitingQueue(room.getId(), userId), maxVotesPerUser);
+                playback.stateOf(room.getId()), queueService.waitingQueue(room.getId(), userId), maxVotesPerUser);
     }
 
     // The unique constraint still protects against two requests picking the same code

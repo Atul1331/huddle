@@ -28,13 +28,15 @@ public class GuestCleanupService {
     private final RoomRepository rooms;
     private final RoomMemberRepository members;
     private final QueueEntryRepository entries;
+    private final PlaybackService playback;
 
     public GuestCleanupService(UserRepository users, RoomRepository rooms, RoomMemberRepository members,
-                               QueueEntryRepository entries) {
+                               QueueEntryRepository entries, PlaybackService playback) {
         this.users = users;
         this.rooms = rooms;
         this.members = members;
         this.entries = entries;
+        this.playback = playback;
     }
 
     @Scheduled(initialDelayString = "${huddle.guest-cleanup.initial-delay}",
@@ -49,6 +51,7 @@ public class GuestCleanupService {
 
         // Lock and close their rooms first, so nobody can join in between
         List<Room> hosted = rooms.findActiveByHostsForUpdate(expired);
+        hosted.forEach(room -> playback.endForClosedRoom(room.getId(), now));
         hosted.forEach(room -> room.close(now));
         hosted.forEach(room -> members.markAllLeft(room.getId(), now));
         hosted.forEach(room -> entries.removeAllQueued(room.getId()));

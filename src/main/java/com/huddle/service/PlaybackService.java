@@ -94,6 +94,12 @@ public class PlaybackService {
         }
     }
 
+    /** The caller must hold the room lock. */
+    void endForClosedRoom(UUID roomId, Instant now) {
+        sessions.findByRoomIdAndEndedAtIsNull(roomId)
+                .ifPresent(session -> session.end(PlaybackEndReason.ROOM_CLOSED, now));
+    }
+
     private PlaybackResponse advance(UUID hostId, UUID roomId, UUID sessionId, PlaybackEndReason reason) {
         Room room = access.lockRoomAsHost(roomId, hostId);
         requireCurrent(roomId, sessionId).end(reason, now());
@@ -134,7 +140,7 @@ public class PlaybackService {
     PlaybackResponse stateOf(UUID roomId) {
         return sessions.findByRoomIdAndEndedAtIsNull(roomId)
                 .map(this::toResponse)
-                .orElseGet(() -> new PlaybackResponse("IDLE", null));
+                .orElseGet(PlaybackResponse::idle);
     }
 
     private PlaybackResponse toResponse(PlaybackSession session) {

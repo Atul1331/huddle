@@ -8,6 +8,7 @@ import com.huddle.entity.PlaybackSession;
 import com.huddle.entity.QueueEntry;
 import com.huddle.entity.Song;
 import com.huddle.entity.User;
+import com.huddle.enums.PlaybackEndReason;
 import com.huddle.enums.QueueStatus;
 import com.huddle.enums.UserType;
 import com.huddle.repository.PlaybackSessionRepository;
@@ -92,6 +93,29 @@ class PlaybackServiceTest {
 
         assertEquals(song.getId(), current().getQueueEntry().getSong().getId());
         assertEquals(QueueStatus.REMOVED, withdrawn.getStatus());
+    }
+
+    @Test
+    void closingTheRoomEndsTheCurrentSong() {
+        queue.add(host.id(), room.id(), saveSong("First", true).getId());
+        UUID sessionId = current().getId();
+
+        roomService.close(host.id(), room.id());
+
+        PlaybackSession ended = sessions.findById(sessionId).orElseThrow();
+        assertEquals(PlaybackEndReason.ROOM_CLOSED, ended.getEndReason());
+        assertEquals(QueueStatus.PLAYED, ended.getQueueEntry().getStatus());
+    }
+
+    @Test
+    void theRoomShowsWhatIsPlaying() {
+        assertEquals("IDLE", room.playback().status());
+
+        queue.add(host.id(), room.id(), saveSong("First", true).getId());
+
+        RoomResponse updated = roomService.get(host.id(), room.roomCode());
+        assertEquals("PLAYING", updated.playback().status());
+        assertEquals("First", updated.playback().current().song().title());
     }
 
     private PlaybackSession current() {

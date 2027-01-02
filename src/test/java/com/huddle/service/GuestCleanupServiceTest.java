@@ -1,6 +1,7 @@
 package com.huddle.service;
 
 import com.huddle.entity.*;
+import com.huddle.enums.PlaybackEndReason;
 import com.huddle.enums.QueueStatus;
 import com.huddle.enums.RoomStatus;
 import com.huddle.enums.UserType;
@@ -43,6 +44,9 @@ class GuestCleanupServiceTest {
 
     @Autowired
     private SongRepository songs;
+
+    @Autowired
+    private PlaybackSessionRepository playbackSessions;
 
     @Test
     void closingAnExpiredHostsRoomRemovesWaitingSongs() {
@@ -112,6 +116,23 @@ class GuestCleanupServiceTest {
         assertTrue(users.existsById(justExpired));
         assertTrue(users.existsById(active));
         assertTrue(users.existsById(registered));
+    }
+
+    @Test
+    void closingAnExpiredHostsRoomEndsTheCurrentSong() {
+        UUID host = saveUser(UserType.GUEST, Duration.ofHours(-2));
+        UUID room = saveRoom("TESTGD", host);
+        Song song = songs.save(new Song("Test", "Tester", null, 100,
+                "songs/" + UUID.randomUUID() + ".mp3", null, true));
+        QueueEntry entry = new QueueEntry(room, song, host, Instant.now());
+        entry.play();
+        entries.save(entry);
+        UUID session = playbackSessions.save(new PlaybackSession(room, entry, Instant.now())).getId();
+
+        cleanup.removeExpiredGuests();
+
+        assertEquals(PlaybackEndReason.ROOM_CLOSED,
+                playbackSessions.findById(session).orElseThrow().getEndReason());
     }
 
     private UUID saveUser(UserType type, Duration expiresIn) {
