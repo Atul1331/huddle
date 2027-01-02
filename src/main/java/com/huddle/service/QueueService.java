@@ -36,15 +36,18 @@ public class QueueService {
     private final VoteRepository votes;
     private final RoomAccess access;
     private final SongService songService;
+    private final PlaybackService playback;
 
     public QueueService(QueueEntryRepository entries, SongRepository songs, RoomMemberRepository members,
-                        VoteRepository votes, RoomAccess access, SongService songService) {
+                        VoteRepository votes, RoomAccess access, SongService songService,
+                        PlaybackService playback) {
         this.entries = entries;
         this.songs = songs;
         this.members = members;
         this.votes = votes;
         this.access = access;
         this.songService = songService;
+        this.playback = playback;
     }
 
     /** The room row is locked, so the capacity check and the insert cannot be overtaken. */
@@ -62,6 +65,7 @@ public class QueueService {
         }
 
         entries.save(new QueueEntry(roomId, song, userId, Instant.now().truncatedTo(ChronoUnit.MICROS)));
+        playback.startNextIfIdle(room);
         return waitingQueue(roomId, userId);
     }
 

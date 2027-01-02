@@ -53,6 +53,10 @@ class VoteControllerTest {
         roomId = JsonPath.read(room, "$.id");
         code = JsonPath.read(room, "$.roomCode");
         send(ravi, "/api/rooms/" + code + "/join", "{}").andExpect(status().isOk());
+        // Starts playing, so the three songs below wait in the queue
+        UUID opening = songs.saveAndFlush(new Song("Opening", "Tester", null, 100,
+                "songs/" + UUID.randomUUID() + ".mp3", null, true)).getId();
+        send(host, queuePath(), "{\"songId\":\"" + opening + "\"}").andExpect(status().isCreated());
         first = addSong("First", 0);
         second = addSong("Second", 1);
         third = addSong("Third", 2);

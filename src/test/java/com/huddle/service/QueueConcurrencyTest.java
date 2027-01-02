@@ -125,6 +125,7 @@ class QueueConcurrencyTest {
     private RoomResponse createRoom(UserResponse host) {
         RoomResponse room = roomService.create(host, new CreateRoomRequest(null, null));
         createdRooms.add(room.id());
+        queue.add(host.id(), room.id(), songId); // starts playing
         return room;
     }
 

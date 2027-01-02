@@ -64,6 +64,8 @@ class QueueControllerTest {
         send(ravi, "/api/rooms/" + code + "/join", "{}").andExpect(status().isOk());
         firstSong = saveSong("First", true);
         secondSong = saveSong("Second", true);
+        // Starts playing, so the songs added by the tests wait in the queue
+        add(host, saveSong("Opening", true)).andExpect(status().isCreated());
     }
 
     @Test

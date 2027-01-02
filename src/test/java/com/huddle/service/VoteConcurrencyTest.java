@@ -76,6 +76,7 @@ class VoteConcurrencyTest {
         room = roomService.create(host, new CreateRoomRequest(null, null));
         createdRooms.add(room.id());
         roomService.join(guest, room.roomCode(), new JoinRoomRequest(null));
+        queue.add(host.id(), room.id(), songId); // starts playing
     }
 
     @AfterEach
