@@ -16,6 +16,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import com.huddle.repository.VoteTally;
+import com.huddle.enums.RoomEventType;
+import com.huddle.websocket.RoomEvents;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -37,10 +39,11 @@ public class QueueService {
     private final RoomAccess access;
     private final SongService songService;
     private final PlaybackService playback;
+    private final RoomEvents events;
 
     public QueueService(QueueEntryRepository entries, SongRepository songs, RoomMemberRepository members,
                         VoteRepository votes, RoomAccess access, SongService songService,
-                        PlaybackService playback) {
+                        PlaybackService playback, RoomEvents events) {
         this.entries = entries;
         this.songs = songs;
         this.members = members;
@@ -48,6 +51,7 @@ public class QueueService {
         this.access = access;
         this.songService = songService;
         this.playback = playback;
+        this.events = events;
     }
 
     /** The room row is locked, so the capacity check and the insert cannot be overtaken. */
@@ -65,6 +69,7 @@ public class QueueService {
         }
 
         entries.save(new QueueEntry(roomId, song, userId, Instant.now().truncatedTo(ChronoUnit.MICROS)));
+        events.publish(RoomEventType.SONG_ADDED, roomId, null);
         playback.startNextIfIdle(room);
         return waitingQueue(roomId, userId);
     }
@@ -91,6 +96,7 @@ public class QueueService {
                     "You can only remove songs you added.");
         }
         entry.remove();
+        events.publish(RoomEventType.SONG_REMOVED, roomId, null);
     }
 
     /** No permission checks: callers must make their own. */

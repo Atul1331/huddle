@@ -14,6 +14,11 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.event.ApplicationEvents;
 import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.transaction.annotation.Transactional;
+import com.huddle.entity.Song;
+import com.huddle.exception.ApiException;
+import com.huddle.repository.SongRepository;
+
+import java.util.UUID;
 
 import java.time.Instant;
 import java.util.List;
@@ -35,6 +40,15 @@ class RoomEventsTest {
 
     @Autowired
     private ApplicationEvents recorded;
+
+    @Autowired
+    private QueueService queue;
+
+    @Autowired
+    private VoteService voting;
+
+    @Autowired
+    private SongRepository songs;
 
     private UserResponse host;
     private UserResponse ravi;
@@ -80,6 +94,46 @@ class RoomEventsTest {
         roomService.close(host.id(), room.id());
 
         assertLast(RoomEventType.ROOM_CLOSED, Set.of(host, ravi));
+    }
+
+    @Test
+    void queueAndVoteChangesAreAnnouncedOnce() {
+        UUID song = newSong();
+        queue.add(ravi.id(), room.id(), song); // starts playing
+        UUID waiting = queue.add(ravi.id(), room.id(), song).getFirst().entryId();
+
+        voting.vote(ravi.id(), room.id(), waiting);
+        voting.vote(ravi.id(), room.id(), waiting);
+        voting.unvote(ravi.id(), room.id(), waiting);
+        voting.unvote(ravi.id(), room.id(), waiting);
+        queue.remove(host.id(), room.id(), waiting);
+
+        assertEquals(List.of(RoomEventType.SONG_ADDED, RoomEventType.SONG_ADDED, RoomEventType.SONG_VOTED,
+                RoomEventType.VOTE_REMOVED, RoomEventType.SONG_REMOVED), queueEvents());
+        assertTrue(sent().stream().allMatch(n -> n.event().type() == RoomEventType.USER_JOINED
+                || n.recipients().equals(Set.of(host.id(), ravi.id()))));
+    }
+
+    @Test
+    void aRejectedRequestSendsNothing() {
+        int before = sent().size();
+
+        assertThrows(ApiException.class, () -> voting.vote(ravi.id(), room.id(), UUID.randomUUID()));
+        assertThrows(ApiException.class, () -> queue.add(ravi.id(), room.id(), UUID.randomUUID()));
+
+        assertEquals(before, sent().size());
+    }
+
+    private UUID newSong() {
+        return songs.save(new Song("Event test", "Tester", null, 100,
+                "songs/" + UUID.randomUUID() + ".mp3", null, true)).getId();
+    }
+
+    // Playback events are left out, so Part 4 does not change this result
+    private List<RoomEventType> queueEvents() {
+        Set<RoomEventType> types = Set.of(RoomEventType.SONG_ADDED, RoomEventType.SONG_VOTED,
+                RoomEventType.VOTE_REMOVED, RoomEventType.SONG_REMOVED);
+        return sent().stream().map(n -> n.event().type()).filter(types::contains).toList();
     }
 
     private UserResponse newUser(String name) {
